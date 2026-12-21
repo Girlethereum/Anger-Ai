@@ -122,7 +122,14 @@ struct HomeView: View {
         let image = photo.flatMap(imageData)
         if photo != nil && image == nil { error = "Фото слишком большое. Попробуй другое."; return }
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        let request = RequestBody(question: text, subject: subject, mode: mode.rawValue, verify: verify, draw: draw, image: image?.base64EncodedString())
+        let drawingGuide = """
+        Дополнительные требования к оформлению ответа:
+        Пиши по-русски, на уровне 10 класса. В режиме «В тетрадь» оформляй физику: Дано, Найти, СИ (если нужно), Решение, Ответ. Формулы и подстановки записывай отдельными строками; единицы измерения обязательны. Не дублируй итог в explanation: итог отдельно в answer. Не используй Markdown, LaTeX-команды или таблицы с вертикальными чертами: только обычный текст, Unicode (x², Δ, √, ≤, м/с²).
+        Если рисунок нужен и включён, обязательно заполни figure. Для задач на динамику изобрази тело, опору, наклон, нить и другие существенные детали по условию. Покажи ВСЕ реально действующие на выбранное тело силы отдельными векторами со стрелками и подписями: mg вниз вертикально, N перпендикулярно поверхности от неё, Fтр против относительного скольжения или его тенденции, T вдоль нити от тела, Fупр в направлении восстановления, F_A вверх в жидкости/газе, приложенная сила по условию. Показывай только силы, которые действительно есть; не добавляй фиктивные силы или силы, действующие на другое тело. Не называй скорость и ускорение силами; оси и a обозначай отдельно. На наклонной плоскости укажи α и оси, если нужны для проекций. Векторы должны начинаться у тела, подписи рядом с концами стрелок, не пересекаться. Оставляй поля 0,08...0,92 для подписей.
+        Для графиков: оси x и y, начало O, единичные деления, подписи функций, характерные точки, корректные ветви и асимптоты пунктиром. Учитывай область определения. Не соединяй разные ветви через разрыв. Координаты figure нормированы в пределах 0...1, ось y изображения направлена вниз. Используй достаточное число точек для плавной кривой.
+        """
+        let enriched = (text.isEmpty ? "Реши задание на приложенной фотографии." : text) + "\n\n" + drawingGuide
+        let request = RequestBody(question: enriched, subject: subject, mode: mode.rawValue, verify: verify, draw: draw, image: image?.base64EncodedString())
         busy = true
         Task { defer { busy = false }; do { let response = try await solve(endpoint: endpoint, token: Secret.read(), body: request); result = response; history.insert(Record(date: Date(), question: text.isEmpty ? "Задание с фото" : text, result: response), at: 0); saveHistory() } catch { self.error = error.localizedDescription } }
     }
@@ -132,7 +139,7 @@ struct SettingsView: View {
     @State private var address = ""
     @State private var token = ""
     @Environment(\.dismiss) private var dismiss
-    var body: some View { NavigationStack { Form { Section { TextField("https://…/api/solve", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled(); SecureField("Код доступа к серверу", text: $token).textInputAutocapitalization(.never) } header: { Text("Подключение ИИ") } footer: { Text("Адрес и код личного сервера. Ключ OpenAI хранится только на сервере. Фотографии отправляются на сервер для обработки.") }; Section { Button("Сохранить") { endpoint = address.trimmingCharacters(in: .whitespacesAndNewlines); Secret.save(token.trimmingCharacters(in: .whitespacesAndNewlines)); dismiss() } } }.navigationTitle("Настройки").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }.onAppear { address = endpoint; token = Secret.read() } } }
+    var body: some View { NavigationStack { Form { Section { TextField("https://…/api/solve", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled(); SecureField("Код доступа к серверу", text: $token).textInputAutocapitalization(.never) } header: { Text("Подключение ИИ") } footer: { Text("Адрес и код личного сервера. Ключ провайдера ИИ хранится только на сервере. Фотографии отправляются на сервер для обработки.") }; Section { Button("Сохранить") { endpoint = address.trimmingCharacters(in: .whitespacesAndNewlines); Secret.save(token.trimmingCharacters(in: .whitespacesAndNewlines)); dismiss() } } }.navigationTitle("Настройки").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }.onAppear { address = endpoint; token = Secret.read() } } }
 }
 struct SolutionView: View {
     let result: Solution
@@ -143,6 +150,7 @@ struct SolutionView: View {
         Text("ОТВЕТ").font(.caption.bold()).foregroundStyle(accent)
         Text(result.answer).font(.title3.bold()).textSelection(.enabled)
         if !result.check.isEmpty { Label("Проверка", systemImage: "checkmark.shield").font(.caption.bold()).foregroundStyle(accent); Text(result.check).font(.subheadline).textSelection(.enabled) }
+        NotebookPreview(result: result)
         Button { UIPasteboard.general.string = [result.explanation, "Ответ: " + result.answer, result.check].filter { !$0.isEmpty }.joined(separator: "\n\n") } label: { Label("Копировать решение", systemImage: "doc.on.doc") }.buttonStyle(.bordered)
     }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(panel, in: RoundedRectangle(cornerRadius: 20)) }
 }
@@ -151,6 +159,10 @@ struct FigureView: View {
     var body: some View { VStack(alignment: .leading) {
         Text(figure.title).font(.caption.bold())
         Canvas { context, size in
+            var grid = Path()
+            for x in stride(from: CGFloat(0), through: size.width, by: CGFloat(12)) { grid.move(to: CGPoint(x: x, y: 0)); grid.addLine(to: CGPoint(x: x, y: size.height)) }
+            for y in stride(from: CGFloat(0), through: size.height, by: CGFloat(12)) { grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: size.width, y: y)) }
+            context.stroke(grid, with: .color(Color(red: 0.79, green: 0.87, blue: 0.94)), lineWidth: 0.55)
             func point(_ p: [Double]) -> CGPoint { CGPoint(x: CGFloat(p[0]) * size.width, y: CGFloat(p[1]) * size.height) }
             for stroke in figure.strokes {
                 let points = stroke.points.filter { $0.count == 2 && $0.allSatisfy { $0.isFinite && (0...1).contains($0) } }.map(point)
@@ -174,4 +186,185 @@ struct CameraView: UIViewControllerRepresentable {
         func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) { parent.onPhoto(info[.originalImage] as? UIImage) }
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.onPhoto(nil) }
     }
+}
+
+
+// MARK: - Local notebook export (no image generation API or extra inference)
+private enum NotebookElement {
+    case line(String)
+    case figure(Figure)
+    var height: CGFloat {
+        switch self { case .line: return 50; case .figure: return 690 }
+    }
+}
+private enum NotebookRenderer {
+    static let pageWidth: CGFloat = 1200
+    static let pageHeight: CGFloat = 1600
+    static let left: CGFloat = 100
+    static let right: CGFloat = 56
+    static let top: CGFloat = 130
+    static let bottom: CGFloat = 1500
+    static let ink = UIColor(red: 0.09, green: 0.19, blue: 0.43, alpha: 1)
+    static let font = UIFont.systemFont(ofSize: 34, weight: .regular)
+    static let bold = UIFont.systemFont(ofSize: 36, weight: .semibold)
+    static func lines(_ string: String) -> [NotebookElement] {
+        let cleaned = string.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").replacingOccurrences(of: "**", with: "")
+        let maxWidth = pageWidth - left - right - 8
+        var rows: [NotebookElement] = []
+        for raw in cleaned.components(separatedBy: "\n") {
+            if raw.isEmpty { rows.append(.line("")); continue }
+            var line = ""
+            func fits(_ x: String) -> Bool { (x as NSString).size(withAttributes: [.font: bold]).width <= maxWidth }
+            for word in raw.split(separator: " ", omittingEmptySubsequences: true) {
+                let w = String(word)
+                let candidate = line.isEmpty ? w : line + " " + w
+                if fits(candidate) { line = candidate; continue }
+                if !line.isEmpty { rows.append(.line(line)); line = "" }
+                if fits(w) { line = w; continue }
+                for ch in w {
+                    let part = line + String(ch)
+                    if !fits(part) && !line.isEmpty { rows.append(.line(line)); line = String(ch) } else { line = part }
+                }
+            }
+            if !line.isEmpty { rows.append(.line(line)) }
+        }
+        return rows
+    }
+    static func render(_ result: Solution) -> [UIImage] {
+        var elements = lines(result.explanation.trimmingCharacters(in: .whitespacesAndNewlines))
+        if result.explanation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { elements = [] }
+        if let fig = result.figure {
+            let at = elements.firstIndex { element in
+                if case let .line(text) = element { return text.lowercased().trimmingCharacters(in: .whitespaces).hasPrefix("решение") }
+                return false
+            } ?? elements.count
+            elements.insert(.figure(fig), at: at)
+        }
+        elements.append(.line(""))
+        let answer = result.answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        elements += lines(answer.lowercased().hasPrefix("ответ:") ? answer : "Ответ: " + answer)
+        var pages: [[NotebookElement]] = [[]]
+        var cursor = top
+        for element in elements {
+            if cursor + element.height > bottom && !pages[pages.count-1].isEmpty {
+                pages.append([]); cursor = top
+            }
+            pages[pages.count-1].append(element); cursor += element.height
+        }
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: pageWidth, height: pageHeight), format: format)
+        return pages.enumerated().map { index, page in
+            renderer.image { output in
+                let cg = output.cgContext
+                UIColor(red: 0.99, green: 0.99, blue: 0.965, alpha: 1).setFill()
+                cg.fill(CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight))
+                cg.setStrokeColor(UIColor(red: 0.77, green: 0.86, blue: 0.94, alpha: 1).cgColor)
+                cg.setLineWidth(1)
+                for x in stride(from: CGFloat(0), through: pageWidth, by: CGFloat(25)) { cg.move(to: CGPoint(x: x, y: 0)); cg.addLine(to: CGPoint(x: x, y: pageHeight)) }
+                for y in stride(from: CGFloat(0), through: pageHeight, by: CGFloat(25)) { cg.move(to: CGPoint(x: 0, y: y)); cg.addLine(to: CGPoint(x: pageWidth, y: y)) }
+                cg.strokePath()
+                cg.setStrokeColor(UIColor(red: 0.89, green: 0.46, blue: 0.49, alpha: 0.8).cgColor)
+                cg.setLineWidth(2); cg.move(to: CGPoint(x: 75, y: 0)); cg.addLine(to: CGPoint(x: 75, y: pageHeight)); cg.strokePath()
+                write("Решение задания", at: CGPoint(x: left, y: 52), font: bold, color: ink)
+                let number = "\(index+1) / \(pages.count)"
+                let numberWidth = (number as NSString).size(withAttributes: [.font: font]).width
+                write(number, at: CGPoint(x: pageWidth - right - numberWidth, y: 54), font: font, color: ink)
+                var y = top
+                for element in page {
+                    switch element {
+                    case let .line(t):
+                        let lower = t.lowercased()
+                        let heading = ["дано", "найти", "си:", "решение", "ответ"].contains { lower.hasPrefix($0) }
+                        write(t, at: CGPoint(x: left, y: y), font: heading ? bold : font, color: ink)
+                    case let .figure(f):
+                        drawFigure(f, at: y, context: cg)
+                    }
+                    y += element.height
+                }
+            }
+        }
+    }
+    static func write(_ text: String, at point: CGPoint, font: UIFont, color: UIColor) {
+        (text as NSString).draw(at: point, withAttributes: [.font: font, .foregroundColor: color])
+    }
+    static func drawFigure(_ figure: Figure, at y: CGFloat, context cg: CGContext) {
+        let title = figure.title.isEmpty ? "Рисунок" : figure.title
+        (title as NSString).draw(with: CGRect(x: left, y: y+4, width: pageWidth-left-right, height: 75), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [.font: bold, .foregroundColor: ink], context: nil)
+        let rect = CGRect(x: left+140, y: y+80, width: 720, height: 600)
+        func position(_ p: [Double]) -> CGPoint {
+            CGPoint(x: rect.minX + CGFloat(p[0])*rect.width, y: rect.minY + CGFloat(p[1])*rect.height)
+        }
+        func color(_ name: String) -> UIColor {
+            switch name { case "red": return UIColor(red: 0.65, green: 0.13, blue: 0.18, alpha: 1); case "green": return UIColor(red: 0.08, green: 0.35, blue: 0.21, alpha: 1); default: return ink }
+        }
+        cg.saveGState()
+        cg.setLineCap(.round); cg.setLineJoin(.round)
+        for stroke in figure.strokes {
+            let pts = stroke.points.filter { $0.count == 2 && $0.allSatisfy { $0.isFinite && (0...1).contains($0) } }.map(position)
+            guard let first = pts.first, let tip = pts.last, pts.count > 1 else { continue }
+            cg.setStrokeColor(color(stroke.color).cgColor); cg.setLineWidth(3.8)
+            cg.setLineDash(phase: 0, lengths: stroke.dashed ? [12, 9] : [])
+            cg.beginPath(); cg.move(to: first); for p in pts.dropFirst() { cg.addLine(to: p) }; cg.strokePath()
+            if stroke.arrow {
+                let from = pts[pts.count-2]; let angle = atan2(tip.y-from.y, tip.x-from.x)
+                if hypot(tip.x-from.x, tip.y-from.y) > 0.1 {
+                    cg.setLineDash(phase: 0, lengths: [])
+                    cg.beginPath(); cg.move(to: CGPoint(x: tip.x-20*cos(angle-0.44), y: tip.y-20*sin(angle-0.44))); cg.addLine(to: tip); cg.addLine(to: CGPoint(x: tip.x-20*cos(angle+0.44), y: tip.y-20*sin(angle+0.44))); cg.strokePath()
+                }
+            }
+        }
+        cg.restoreGState()
+        let labelFont = UIFont.systemFont(ofSize: 28, weight: .semibold)
+        for label in figure.labels where label.x.isFinite && label.y.isFinite && (0...1).contains(label.x) && (0...1).contains(label.y) {
+            let p = position([label.x, label.y])
+            let text = String(label.text.prefix(90))
+            let size = (text as NSString).size(withAttributes: [.font: labelFont])
+            let x = min(max(left, p.x - size.width/2), max(left, pageWidth-right-size.width))
+            let labelY = min(max(y+78, p.y-size.height/2), y+686-size.height)
+            write(text, at: CGPoint(x: x, y: labelY), font: labelFont, color: ink)
+        }
+    }
+}
+struct NotebookPreview: View {
+    let result: Solution
+    @State private var images: [UIImage] = []
+    @State private var sharing = false
+    @State private var expanded = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack { Label("Лист в клетку", systemImage: "square.grid.3x3.square").font(.headline); Spacer(); if !images.isEmpty { Text("\(images.count) стр.").font(.caption).foregroundStyle(.secondary) } }
+            if let first = images.first {
+                Button { expanded = true } label: {
+                    Image(uiImage: first).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(alignment: .bottomTrailing) { Image(systemName: "arrow.up.left.and.arrow.down.right").padding(10).background(.black.opacity(0.7), in: Circle()).padding(8).foregroundStyle(.white) }
+                }.buttonStyle(.plain)
+                HStack {
+                    Button { expanded = true } label: { Label("Открыть", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+                    Button { sharing = true } label: { Label("Сохранить фото", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+                }
+                Text("PNG · готовые страницы · без дополнительного запроса к ИИ").font(.caption2).foregroundStyle(.secondary)
+            } else {
+                ProgressView("Создаю страницы…")
+            }
+        }
+        .onAppear { if images.isEmpty { images = NotebookRenderer.render(result) } }
+        .sheet(isPresented: $sharing) { NotebookShare(items: images.map { $0 as Any }) }
+        .fullScreenCover(isPresented: $expanded) {
+            NavigationStack {
+                ScrollView([.vertical, .horizontal]) {
+                    VStack(spacing: 18) {
+                        ForEach(Array(images.enumerated()), id: \.offset) { entry in
+                            Image(uiImage: entry.element).resizable().scaledToFit().frame(width: 720)
+                        }
+                    }.padding(16)
+                }.background(Color.black).navigationTitle("Листы в клетку").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { expanded = false } } }
+            }
+        }
+    }
+}
+struct NotebookShare: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: items, applicationActivities: nil) }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
