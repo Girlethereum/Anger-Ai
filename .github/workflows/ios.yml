@@ -44,6 +44,15 @@ jobs:
         with:
           name: Anger-Ai-IPA
           path: out
+      - name: Check production server and math response
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --retry 1 --max-time 120 -sS https://anger-ai-backend.vercel.app/api/health > health.json
+          python3 -c 'import json; d=json.load(open("health.json")); assert d["configured"] and d["guest"] and d["quota"]=="provider_headers"'
+          curl --fail-with-body --max-time 120 -sS -D response.headers -H 'Content-Type: application/json' --data '{"question":"Calculate 2+2. Return the answer 4.","subject":"Математика","mode":"Ответ","verify":false,"draw":false,"image":null}' https://anger-ai-backend.vercel.app/api/guest > result.json
+          python3 -c 'import json; d=json.load(open("result.json")); assert "4" in d["answer"] and d["figure"] is None and d["explanation"]==""'
+          grep -i '^x-anger-remaining: [0-9]' response.headers
+          unzip -t out/Anger-Ai.ipa
       - name: Publish successful unsigned IPA
         env:
           GH_TOKEN: ${{ github.token }}
