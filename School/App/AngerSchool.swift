@@ -198,7 +198,7 @@ struct TodayView:View {
                 if !upcoming.isEmpty{
                     VStack(alignment:.leading,spacing:12){
                         Text("Ближайшие задания").font(.headline)
-                        ForEach(Array(upcoming)){task in Button{taskToEdit=task}label{HomeworkRow(task:task)}.buttonStyle(.plain)}
+                        ForEach(Array(upcoming)){task in Button{taskToEdit=task} label: {HomeworkRow(task:task)}.buttonStyle(.plain)}
                     }.modifier(Panel())
                 }
             }.toolbar(.hidden,for:.navigationBar)
@@ -216,7 +216,7 @@ struct WeekView:View {
                 Header(title:"Расписание",subtitle:"Повторяется каждую неделю")
                 HStack(spacing:5){
                     ForEach(0..<7,id:\.self){i in
-                        Button{withAnimation(.easeInOut(duration:0.18)){day=i}}label{
+                        Button{withAnimation(.easeInOut(duration:0.18)){day=i}} label: {
                             VStack(spacing:6){
                                 Text(shortDays[i]).font(.caption2.weight(.semibold))
                                 Text("\(Calendar.current.component(.day,from:dayDate(i)))").font(.headline.monospacedDigit())
@@ -225,13 +225,13 @@ struct WeekView:View {
                         }.buttonStyle(.plain)
                     }
                 }
-                HStack{Text(weekdays[day]).font(.title2.bold());Spacer();Button{editing=Lesson(day:day,title:"",start:520,end:560)}label{Label("Добавить",systemImage:"plus.circle.fill").font(.subheadline)}}
+                HStack{Text(weekdays[day]).font(.title2.bold());Spacer();Button{editing=Lesson(day:day,title:"",start:520,end:560)} label: {Label("Добавить",systemImage:"plus.circle.fill").font(.subheadline)}}
                 let list=store.lessonsFor(day)
                 if list.isEmpty {ContentUnavailableView("Нет уроков",systemImage:"calendar.badge.checkmark",description:Text("Можно добавить урок вручную.")).padding(.vertical,30)}
                 else{
                     VStack(spacing:0){
                         ForEach(Array(list.enumerated()),id:\.element.id){i,lesson in
-                            Button{editing=lesson}label{LessonRow(lesson:lesson)}.buttonStyle(.plain)
+                            Button{editing=lesson} label: {LessonRow(lesson:lesson)}.buttonStyle(.plain)
                             if i<list.count-1{
                                 let gap=list[i+1].start-lesson.end
                                 if gap>0{HStack{Rectangle().fill(.white.opacity(0.1)).frame(width:18,height:1);Text("Перемена · \(gap) мин").font(.caption2).foregroundStyle(.secondary);Spacer()}.padding(.leading,12).padding(.vertical,4)}
@@ -295,15 +295,15 @@ struct GradesView:View {
                 Picker("Предмет",selection:$filter){Text("Все предметы").tag("Все предметы");ForEach(store.subjects,id:\.self){Text($0).tag($0)}}
                     .frame(maxWidth:.infinity,alignment:.leading).modifier(Panel())
                 HStack{
-                    Button{editing=Mark(subject:filter=="Все предметы" ? store.subjects.first ?? "Алгебра" : filter,value:5,weight:1)}label{Label("Добавить",systemImage:"plus").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).tint(mint).foregroundStyle(.black)
-                    Button{forecast=true}label{Label("Прогноз",systemImage:"function").frame(maxWidth:.infinity)}.buttonStyle(.bordered)
+                    Button{editing=Mark(subject:filter=="Все предметы" ? store.subjects.first ?? "Алгебра" : filter,value:5,weight:1)} label: {Label("Добавить",systemImage:"plus").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).tint(mint).foregroundStyle(.black)
+                    Button{forecast=true} label: {Label("Прогноз",systemImage:"function").frame(maxWidth:.infinity)}.buttonStyle(.bordered)
                 }
                 if selected.isEmpty{ContentUnavailableView("Оценок пока нет",systemImage:"chart.bar",description:Text("Добавь оценки из дневника.")).padding(.vertical,18)}
                 else{
                     VStack(alignment:.leading,spacing:14){
                         Text("Последние оценки").font(.headline)
                         ForEach(selected){mark in
-                            Button{editing=mark}label{
+                            Button{editing=mark} label: {
                                 HStack{
                                     Text("\(mark.value)").font(.title2.bold()).frame(width:46,height:46).foregroundStyle(gradeColor(mark.value)).background(gradeColor(mark.value).opacity(0.12),in:RoundedRectangle(cornerRadius:13))
                                     VStack(alignment:.leading,spacing:4){Text(mark.subject).font(.subheadline.weight(.semibold));Text(mark.date.formatted(date:.abbreviated,time:.omitted)+" · вес \(mark.weight)"+(mark.note.isEmpty ? "" : " · "+mark.note)).font(.caption).foregroundStyle(.secondary)}
@@ -317,7 +317,7 @@ struct GradesView:View {
                     VStack(alignment:.leading,spacing:12){
                         Text("По предметам").font(.headline)
                         ForEach(store.subjects.filter{s in store.marks.contains{$0.subject==s}},id:\.self){subject in
-                            Button{filter=subject}label{HStack{Text(subject);Spacer();Text(store.average(store.marks.filter{$0.subject==subject}).map(decimal) ?? "—").foregroundStyle(mint).fontWeight(.bold)}}.buttonStyle(.plain)
+                            Button{filter=subject} label: {HStack{Text(subject);Spacer();Text(store.average(store.marks.filter{$0.subject==subject}).map(decimal) ?? "—").foregroundStyle(mint).fontWeight(.bold)}}.buttonStyle(.plain)
                         }
                     }.modifier(Panel())
                 }
@@ -403,13 +403,13 @@ struct HomeworkView:View{
             Shell{
                 Header(title:"Домашние задания",subtitle:"Все задания в одном месте")
                 Picker("Список",selection:$completed){Text("Активные").tag(false);Text("Готовые").tag(true)}.pickerStyle(.segmented)
-                Button{editing=Homework(subject:store.subjects.first ?? "Алгебра",text:"",due:Date().addingTimeInterval(86400))}label{Label("Новое задание",systemImage:"plus.circle.fill").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).tint(mint).foregroundStyle(.black)
+                Button{editing=Homework(subject:store.subjects.first ?? "Алгебра",text:"",due:Date().addingTimeInterval(86400))} label: {Label("Новое задание",systemImage:"plus.circle.fill").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).tint(mint).foregroundStyle(.black)
                 let items=store.homework.filter{$0.done==completed}.sorted{$0.due<$1.due}
                 if items.isEmpty{ContentUnavailableView(completed ? "Нет выполненных" : "Всё свободно",systemImage:"checkmark.circle",description:Text("Добавляй задания и отмечай выполнение.")).padding(.vertical,30)}
                 ForEach(items){task in
                     HStack(spacing:14){
-                        Button{withAnimation(.easeInOut(duration:0.18)){store.toggle(task)}}label{Image(systemName:task.done ? "checkmark.circle.fill":"circle").font(.title2).foregroundStyle(mint)}.buttonStyle(.plain).accessibilityLabel("Изменить выполнение")
-                        Button{editing=task}label{HomeworkRow(task:task)}.buttonStyle(.plain)
+                        Button{withAnimation(.easeInOut(duration:0.18)){store.toggle(task)}} label: {Image(systemName:task.done ? "checkmark.circle.fill":"circle").font(.title2).foregroundStyle(mint)}.buttonStyle(.plain).accessibilityLabel("Изменить выполнение")
+                        Button{editing=task} label: {HomeworkRow(task:task)}.buttonStyle(.plain)
                     }.modifier(Panel())
                 }
             }.toolbar(.hidden,for:.navigationBar).sheet(item:$editing){HomeworkEditor(task:$0)}
@@ -437,7 +437,7 @@ struct HomeworkEditor:View{
                     store.upsert(task)
                     Task{if await scheduleReminder(task){dismiss()}else{alert=true}}
                 }.disabled(task.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)}
-            }.alert("Задание сохранено",isPresented:$alert){Button("OK"){dismiss()}}message:{Text("Уведомления не разрешены или не удалось их запланировать.")}
+            }.alert("Задание сохранено",isPresented:$alert){Button("OK"){dismiss()}} message: {Text("Уведомления не разрешены или не удалось их запланировать.")}
         }
     }
 }
@@ -454,15 +454,15 @@ struct SettingsView:View{
                     Text("Оценки, расписание и задания хранятся на устройстве. Сервер, аккаунт и ИИ не нужны.").font(.subheadline).foregroundStyle(.secondary)
                     Text("Время уроков берётся из часового пояса iPhone. Средний балл рассчитывается с учётом веса оценок.").font(.caption).foregroundStyle(.secondary)
                 }.modifier(Panel())
-                NavigationLink{FocusView()}label{Label("Таймер концентрации",systemImage:"timer").frame(maxWidth:.infinity,alignment:.leading).modifier(Panel())}.buttonStyle(.plain)
-                NavigationLink{SchoolUpdates()}label{Label("Загрузить обновление",systemImage:"arrow.down.circle").frame(maxWidth:.infinity,alignment:.leading).modifier(Panel())}.buttonStyle(.plain)
+                NavigationLink{FocusView()} label: {Label("Таймер концентрации",systemImage:"timer").frame(maxWidth:.infinity,alignment:.leading).modifier(Panel())}.buttonStyle(.plain)
+                NavigationLink{SchoolUpdates()} label: {Label("Загрузить обновление",systemImage:"arrow.down.circle").frame(maxWidth:.infinity,alignment:.leading).modifier(Panel())}.buttonStyle(.plain)
                 VStack(alignment:.leading,spacing:12){
                     Text("Предметы").font(.headline)
                     TextField("Добавить свой предмет",text:$newSubject).textFieldStyle(.roundedBorder)
                     Button("Добавить"){let s=newSubject.trimmingCharacters(in:.whitespacesAndNewlines);if !s.isEmpty && !store.subjects.contains(s){store.customSubjects.append(s)};newSubject=""}.disabled(newSubject.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                     Text("\(store.subjects.count) предметов").font(.caption).foregroundStyle(.secondary)
                 }.modifier(Panel())
-                Button(role:.destructive){confirm=true}label{Text("Восстановить исходное расписание").frame(maxWidth:.infinity)}.buttonStyle(.bordered)
+                Button(role:.destructive){confirm=true} label: {Text("Восстановить исходное расписание").frame(maxWidth:.infinity)}.buttonStyle(.bordered)
             }.toolbar(.hidden,for:.navigationBar).confirmationDialog("Заменить текущее расписание исходным?",isPresented:$confirm,titleVisibility:.visible){Button("Восстановить",role:.destructive){store.lessons=initialSchedule()};Button("Отмена",role:.cancel){}}
         }
     }
