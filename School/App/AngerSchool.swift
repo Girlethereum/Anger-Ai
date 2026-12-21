@@ -4,7 +4,7 @@ import UIKit
 
 private let mint = Color(red: 0.72, green: 0.98, blue: 0.60)
 private let surface = Color(red: 0.095, green: 0.125, blue: 0.15)
-private let background = Color(red: 0.035, green: 0.052, blue: 0.073)
+private let schoolBackground = Color(red: 0.035, green: 0.052, blue: 0.073)
 private let weekdays = ["Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"]
 private let shortDays = ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"]
 private func dayIndex(_ date: Date) -> Int { (Calendar.current.component(.weekday, from: date)+5)%7 }
@@ -40,6 +40,11 @@ struct Homework: Codable, Identifiable {
     var done: Bool = false
     var reminder: Bool = false
 }
+private func weightedAverage(_ items:[Mark])->Double? {
+    let w=items.reduce(0){$0+$1.weight}
+    guard w>0 else{return nil}
+    return Double(items.reduce(0){$0+$1.value*$1.weight})/Double(w)
+}
 private let defaultSubjects = ["Алгебра","Английский язык","Биология","Вероятность и статистика","География","Геометрия","История","Информатика","Литература","Обществознание","Русский язык","Физика","Химия","Экономика","ОБЗР","Основы предпринимательства","Физическая культура","Индивидуальный проект"]
 private func initialSchedule() -> [Lesson] {
     let periods = [(520,560),(580,620),(635,675),(685,725),(735,775),(795,835),(850,890),(900,940)]
@@ -68,9 +73,7 @@ final class SchoolStore: ObservableObject {
     var subjects: [String] { Array(Set(defaultSubjects+lessons.map(\.title)+marks.map(\.subject)+homework.map(\.subject)+customSubjects)).sorted() }
     func lessonsFor(_ day:Int)->[Lesson] { lessons.filter{$0.day==day}.sorted{$0.start<$1.start} }
     func average(_ items:[Mark])->Double? {
-        let w=items.reduce(0){$0+$1.weight}
-        guard w>0 else{return nil}
-        return Double(items.reduce(0){$0+$1.value*$1.weight})/Double(w)
+        return weightedAverage(items)
     }
     func upsert(_ lesson:Lesson) { if let i=lessons.firstIndex(where:{$0.id==lesson.id}) {lessons[i]=lesson} else {lessons.append(lesson)} }
     func upsert(_ mark:Mark) { if let i=marks.firstIndex(where:{$0.id==mark.id}) {marks[i]=mark} else {marks.append(mark)} }
@@ -109,7 +112,7 @@ private struct Shell<Content:View>:View {
     @ViewBuilder var content:Content
     var body:some View {
         ScrollView{LazyVStack(alignment:.leading,spacing:16){content}.padding(18).padding(.bottom,18)}
-            .background(background.ignoresSafeArea()).scrollDismissesKeyboard(.interactively)
+            .background(schoolBackground.ignoresSafeArea()).scrollDismissesKeyboard(.interactively)
     }
 }
 private struct LessonRow:View {
@@ -161,7 +164,7 @@ struct TodayView:View {
                     let next=list.first{$0.start>m}
                     VStack(alignment:.leading,spacing:12){
                         Label(live != nil ? "УРОК ИДЁТ" : next != nil ? "СЛЕДУЮЩИЙ УРОК" : "СВОБОДНОЕ ВРЕМЯ",systemImage:"clock").font(.caption.weight(.bold)).foregroundStyle(mint)
-                        Text(live?.title ?? next?.title ?? "Уроки закончились").font(.title2.bold())
+                        Text(live?.title ?? next?.title ?? (list.isEmpty ? "Выходной" : "Уроки закончились")).font(.title2.bold())
                         if let lesson=live {
                             let seconds=max(0,lesson.end*60-m*60-Calendar.current.component(.second,from:now))
                             Text(String(format:"%02d:%02d",seconds/60,seconds%60)).font(.system(size:49,weight:.heavy,design:.monospaced)).monospacedDigit()
