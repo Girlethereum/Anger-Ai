@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "api/solve.mjs": {
+      "maxDuration": 240
+    }
+  }
+}

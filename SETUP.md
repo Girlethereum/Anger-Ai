@@ -1,0 +1,3 @@
+# Anger Ai
+iOS 17+, SwiftUI. Сборка для ESign: GitHub Actions или Codemagic, workflow anger-ios. Скачать Anger-Ai.ipa из артефактов и подписать действующим сертификатом и совместимым provisioning profile. 
+Для подключения ИИ развернуть server в Vercel (Root Directory: server, Framework: Other). В настройках окружения задать OPENAI_API_KEY и случайный APP_ACCESS_TOKEN, опционально OPENAI_MODEL. Никогда не загружать секреты в репозиторий. В приложении ввести HTTPS-адрес /api/solve и APP_ACCESS_TOKEN. OpenAI API оплачивается отдельно. Фото передаются серверу и OpenAI, история хранится локально. Результаты ИИ могут содержать ошибки.

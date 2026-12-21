@@ -1,0 +1,7 @@
+build/
+out/
+.env
+.env.*
+!.env.example
+*.xcodeproj/
+.DS_Store
