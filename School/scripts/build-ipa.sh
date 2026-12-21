@@ -21,6 +21,6 @@ python3 - <<'PY'
 import plistlib
 p=plistlib.load(open("out/Payload/AngerSchool.app/Info.plist","rb"))
 assert p["CFBundleIdentifier"]=="com.angerai.school"
-assert p["CFBundleShortVersionString"]=="1.0"
+assert p["CFBundleShortVersionString"]=="1.1"
 print("Bundle and version verified")
 PY
