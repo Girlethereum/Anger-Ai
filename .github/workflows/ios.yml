@@ -5,14 +5,60 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: anger-ios-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: macos-15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
-      - run: bash scripts/build-ipa.sh
+        with:
+          persist-credentials: false
+      - name: Set version and compile
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re
+          p = pathlib.Path("project.yml")
+          s = p.read_text()
+          s = re.sub(r"(?m)^(\s*MARKETING_VERSION:) .*", r"\1 '1.2'", s)
+          s = re.sub(r"(?m)^(\s*CURRENT_PROJECT_VERSION:) .*", lambda m: m.group(1)+" '"+os.environ["GITHUB_RUN_NUMBER"]+"'", s)
+          p.write_text(s)
+          PY
+          bash scripts/build-ipa.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Anger-Ai-IPA
           path: out/Anger-Ai.ipa
           if-no-files-found: error
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Anger-Ai-IPA
+          path: out
+      - name: Publish successful unsigned IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "A newer commit exists; skip publication."
+            exit 0
+          fi
+          unzip -t out/Anger-Ai.ipa
+          tag="build-$GITHUB_RUN_NUMBER"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" out/Anger-Ai.ipa --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$tag" --latest --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" out/Anger-Ai.ipa --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Anger Ai 1.2 (build $GITHUB_RUN_NUMBER)" --notes "Unsigned iOS IPA for ESign. Notebook pages, force diagrams, in-app update downloads." --latest
+          fi
