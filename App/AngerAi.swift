@@ -139,7 +139,7 @@ struct SettingsView: View {
     @State private var address = ""
     @State private var token = ""
     @Environment(\.dismiss) private var dismiss
-    var body: some View { NavigationStack { Form { Section { TextField("https://…/api/solve", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled(); SecureField("Код доступа к серверу", text: $token).textInputAutocapitalization(.never) } header: { Text("Подключение ИИ") } footer: { Text("Адрес и код личного сервера. Ключ провайдера ИИ хранится только на сервере. Фотографии отправляются на сервер для обработки.") }; Section { Button("Сохранить") { endpoint = address.trimmingCharacters(in: .whitespacesAndNewlines); Secret.save(token.trimmingCharacters(in: .whitespacesAndNewlines)); dismiss() } } }.navigationTitle("Настройки").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }.onAppear { address = endpoint; token = Secret.read() } } }
+    var body: some View { NavigationStack { Form { Section { TextField("https://…/api/solve", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled(); SecureField("Код доступа к серверу", text: $token).textInputAutocapitalization(.never) } header: { Text("Подключение ИИ") } footer: { Text("Адрес и код личного сервера. Ключ провайдера ИИ хранится только на сервере. Фотографии отправляются на сервер для обработки.") }; Section("Приложение") { NavigationLink { UpdateCenter() } label: { Label("Загрузить обновление", systemImage: "arrow.down.circle") } }; Section { Button("Сохранить") { endpoint = address.trimmingCharacters(in: .whitespacesAndNewlines); Secret.save(token.trimmingCharacters(in: .whitespacesAndNewlines)); dismiss() } } }.navigationTitle("Настройки").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }.onAppear { address = endpoint; token = Secret.read() } } }
 }
 struct SolutionView: View {
     let result: Solution
@@ -367,4 +367,114 @@ struct NotebookShare: UIViewControllerRepresentable {
     let items: [Any]
     func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: items, applicationActivities: nil) }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+
+// MARK: - Public release updates; unsigned IPA is handed to the system share sheet.
+private struct AppRelease: Decodable {
+    let tag_name: String
+    let name: String?
+    let assets: [Asset]
+    struct Asset: Decodable {
+        let name: String
+        let browser_download_url: URL
+        let size: Int
+    }
+    var build: Int? {
+        guard tag_name.hasPrefix("build-") else { return nil }
+        return Int(tag_name.dropFirst(6))
+    }
+}
+struct UpdateCenter: View {
+    @State private var release: AppRelease?
+    @State private var busy = false
+    @State private var message = "Проверь, доступна ли новая версия."
+    @State private var file: URL?
+    @State private var share = false
+    @State private var downloaded = false
+    private let owner = "Girlethereum"
+    private let repo = "Anger-Ai"
+    private var currentBuild: Int {
+        Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0") ?? 0
+    }
+    private var currentVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    }
+    private var hasUpdate: Bool {
+        guard let build = release?.build else { return false }
+        return build > currentBuild
+    }
+    var body: some View {
+        Form {
+            Section("Текущая версия") {
+                LabeledContent("Версия", value: currentVersion)
+                LabeledContent("Сборка", value: String(currentBuild))
+            }
+            Section("Обновления") {
+                Text(message).foregroundStyle(.secondary)
+                if busy { ProgressView() }
+                Button { Task { await check() } } label: { Label("Проверить обновления", systemImage: "arrow.clockwise") }.disabled(busy)
+                if hasUpdate {
+                    Button { Task { await download() } } label: { Label("Загрузить обновление", systemImage: "arrow.down.circle.fill") }.disabled(busy)
+                }
+                if downloaded && file != nil {
+                    Button { share = true } label: { Label("Открыть IPA в ESign", systemImage: "square.and.arrow.up") }
+                }
+            }
+            Section {
+                Text("Anger Ai загружает IPA только из официального репозитория проекта. iOS требует подписать его в ESign и установить вручную. Используй тот же сертификат и идентификатор приложения; перед обновлением не удаляй старую версию, чтобы не потерять историю.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Link("Все опубликованные версии", destination: URL(string: "https://github.com/Girlethereum/Anger-Ai/releases")!)
+            }
+        }
+        .navigationTitle("Обновления")
+        .task { if release == nil && !busy { await check() } }
+        .sheet(isPresented: $share) { if let file { NotebookShare(items: [file]) } }
+    }
+    @MainActor private func check() async {
+        guard !busy else { return }
+        busy = true; defer { busy = false }
+        message = "Проверяю GitHub…"; release = nil
+        do {
+            let url = URL(string: "https://api.github.com/repos/\(owner)/\(repo)/releases/latest")!
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            req.setValue("AngerAi-iOS", forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse else { throw APIError(message: "Нет ответа GitHub.") }
+            if http.statusCode == 404 { message = "Опубликованных обновлений пока нет."; return }
+            guard http.statusCode == 200 else { throw APIError(message: "GitHub: HTTP \(http.statusCode)") }
+            let candidate = try JSONDecoder().decode(AppRelease.self, from: data)
+            guard let build = candidate.build, candidate.assets.contains(where: { $0.name == "Anger-Ai.ipa" && trusted($0.browser_download_url, tag: candidate.tag_name) && $0.size > 0 }) else {
+                throw APIError(message: "В выпуске нет корректного IPA.")
+            }
+            release = candidate
+            message = build > currentBuild ? "Доступно обновление: \(candidate.name ?? candidate.tag_name)." : "Установлена актуальная версия."
+        } catch { message = error.localizedDescription }
+    }
+    private func trusted(_ url: URL, tag: String) -> Bool {
+        url.scheme == "https" && url.host == "github.com" && url.path == "/\(owner)/\(repo)/releases/download/\(tag)/Anger-Ai.ipa"
+    }
+    @MainActor private func download() async {
+        guard !busy, hasUpdate, let release, let asset = release.assets.first(where: { $0.name == "Anger-Ai.ipa" && trusted($0.browser_download_url, tag: release.tag_name) }) else { return }
+        busy = true; defer { busy = false }; downloaded = false; file = nil
+        message = "Скачиваю IPA…"
+        do {
+            let (temp, response) = try await URLSession.shared.download(from: asset.browser_download_url)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw APIError(message: "Не удалось скачать IPA.") }
+            let attrs = try FileManager.default.attributesOfItem(atPath: temp.path)
+            guard let count = attrs[.size] as? NSNumber, count.intValue == asset.size else { throw APIError(message: "Файл скачан не полностью.") }
+            let handle = try FileHandle(forReadingFrom: temp)
+            let prefix = try handle.read(upToCount: 4); try handle.close()
+            guard prefix == Data([0x50, 0x4B, 0x03, 0x04]) else { throw APIError(message: "Файл не является IPA-архивом.") }
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AngerAiUpdates", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let target = dir.appendingPathComponent("Anger-Ai.ipa")
+            if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
+            try FileManager.default.moveItem(at: temp, to: target)
+            file = target; downloaded = true
+            message = "Обновление скачано. Открой файл в ESign, подпиши и установи."
+            share = true
+        } catch { message = error.localizedDescription }
+    }
 }
