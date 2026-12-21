@@ -2,9 +2,47 @@ import SwiftUI
 import PhotosUI
 import UIKit
 import Security
+import ImageIO
 
-private let accent = Color(red: 0.62, green: 0.89, blue: 0.40)
-private let panel = Color(red: 0.11, green: 0.13, blue: 0.14)
+private let accent = Color(red: 0.72, green: 0.98, blue: 0.49)
+private let panel = Color(red: 0.09, green: 0.12, blue: 0.15)
+private let defaultEndpoint = "https://anger-ai-backend.vercel.app/api/guest"
+private func resolvedEndpoint(_ saved: String, token: String) -> String {
+    let v = saved.trimmingCharacters(in: .whitespacesAndNewlines)
+    return v.isEmpty || (v.hasPrefix("https://anger-ai-backend.vercel.app/") && token.isEmpty) ? defaultEndpoint : v
+}
+private struct StudyPanel: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+            .background(panel, in: RoundedRectangle(cornerRadius: 24))
+            .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(.white.opacity(0.08), lineWidth: 1) }
+    }
+}
+private struct SoftPress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
+            .opacity(configuration.isPressed ? 0.82 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.75), value: configuration.isPressed)
+    }
+}
+private struct StudyHeaderButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 19, weight: .medium))
+                .foregroundStyle(.white).frame(width: 46, height: 46)
+                .background(.white.opacity(0.07), in: Circle())
+        }.buttonStyle(SoftPress()).accessibilityLabel(label)
+    }
+}
+private func downsample(_ data: Data) -> UIImage? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1800, kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return nil }
+    return UIImage(cgImage: image)
+}
 
 @main struct AngerAiApp: App {
     var body: some Scene { WindowGroup { HomeView().preferredColorScheme(.dark).tint(accent) } }
@@ -39,9 +77,8 @@ private enum Secret {
 }
 private func solve(endpoint: String, token: String, body: RequestBody) async throws -> Solution {
     guard let url = URL(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines)), url.scheme == "https", url.host != nil else { throw APIError(message: "Укажи HTTPS-адрес сервера в настройках.") }
-    guard !token.isEmpty else { throw APIError(message: "Укажи код доступа к серверу в настройках.") }
     var req = URLRequest(url: url, timeoutInterval: 300)
-    req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "Content-Type"); if !token.isEmpty && endpoint != defaultEndpoint { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
     req.httpBody = try JSONEncoder().encode(body)
     let (data, response) = try await URLSession.shared.data(for: req)
     guard let http = response as? HTTPURLResponse else { throw APIError(message: "Нет ответа сервера.") }
@@ -76,62 +113,150 @@ struct HomeView: View {
     @State private var result: Solution?
     @State private var history: [Record] = []
     @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var requestTask: Task<Void, Never>?
+    @State private var photoLoading = false
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack { Image(systemName: "sparkle").font(.system(size: 28, weight: .bold)).foregroundStyle(accent); Spacer(); Button { showHistory = true } label: { Image(systemName: "clock.arrow.circlepath").font(.title2) }; Button { settings = true } label: { Image(systemName: "gearshape").font(.title2) } }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("ANGER / AI").font(.system(size: 39, weight: .black, design: .monospaced)).tracking(-2)
-                        Text("Твой учебный помощник").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    HStack { Text("10 КЛАСС"); Spacer(); Label(endpoint.isEmpty ? "Нужна настройка" : "Сервер указан", systemImage: endpoint.isEmpty ? "exclamationmark.circle" : "network") }.font(.caption.monospaced()).foregroundStyle(accent)
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("01 / ЗАДАНИЕ").font(.caption.bold()).foregroundStyle(accent)
-                        if let photo { ZStack(alignment: .topTrailing) { Image(uiImage: photo).resizable().scaledToFit().frame(maxHeight: 230).frame(maxWidth: .infinity).clipShape(RoundedRectangle(cornerRadius: 12)); Button { self.photo = nil; item = nil } label: { Image(systemName: "xmark.circle.fill").font(.title).padding(8).foregroundStyle(.white) } } }
-                        HStack(spacing: 10) {
-                            Button { if UIImagePickerController.isSourceTypeAvailable(.camera) { camera = true } else { error = "Камера недоступна." } } label: { Label("Камера", systemImage: "camera.fill").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-                            PhotosPicker(selection: $item, matching: .images) { Label("Фото", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    HStack(spacing: 10) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 15).fill(accent).frame(width: 48, height: 48)
+                            Image(systemName: "sparkles").font(.system(size: 24, weight: .semibold)).foregroundStyle(.black)
                         }
-                        ZStack(alignment: .topLeading) { if question.isEmpty { Text("Напиши задание или прикрепи фото…").foregroundStyle(.secondary).padding(.top, 8).padding(.leading, 5) }; TextEditor(text: $question).scrollContentBackground(.hidden).frame(minHeight: 90).focused($focused) }
-                        Picker("Предмет", selection: $subject) { ForEach(["Авто", "Математика", "Физика", "Химия", "Русский", "Биология", "История", "Английский"], id: \.self) { Text($0) } }
-                    }.padding(16).background(panel, in: RoundedRectangle(cornerRadius: 20))
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("02 / РЕЖИМ").font(.caption.bold()).foregroundStyle(accent)
-                        Picker("Режим", selection: $mode) { ForEach(Mode.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
-                        Toggle("Повторная проверка ИИ", isOn: $verify)
-                        Toggle("Графики и чертежи", isOn: $draw)
-                    }.padding(16).background(panel, in: RoundedRectangle(cornerRadius: 20))
-                    Button { start() } label: { HStack { if busy { ProgressView().tint(.black) } else { Image(systemName: "sparkles") }; Text(busy ? "Решаю задание…" : "Решить задание").fontWeight(.bold); Spacer(); Image(systemName: "arrow.up.right") }.padding(17).foregroundStyle(.black).background(accent, in: RoundedRectangle(cornerRadius: 16)) }.disabled(busy || (question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photo == nil))
-                    if let error { Text(error).font(.subheadline).foregroundStyle(.orange).textSelection(.enabled) }
-                    if let result { SolutionView(result: result) }
-                    Text("ИИ может ошибаться. Проверяй условие и вычисления.").font(.caption).foregroundStyle(.secondary)
-                }.padding(20)
-            }.background(Color.black).scrollDismissesKeyboard(.interactively).toolbar(.hidden, for: .navigationBar)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("anger.ai").font(.system(size: 24, weight: .heavy, design: .rounded)).tracking(-1)
+                            Text("2.0 GLOBAL").font(.system(size: 10, weight: .semibold)).tracking(1).foregroundStyle(accent)
+                        }
+                        Spacer(minLength: 4)
+                        StudyHeaderButton(symbol: "clock.arrow.circlepath", label: "История") { showHistory = true }
+                        StudyHeaderButton(symbol: "gearshape", label: "Настройки") { settings = true }
+                    }
+                    VStack(alignment: .leading, spacing: 13) {
+                        Label("10 КЛАСС  /  AI ASSISTANT", systemImage: "sparkle").font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(accent)
+                        Text("Учись проще.\nРешай увереннее.").font(.system(size: 35, weight: .heavy, design: .rounded)).tracking(-1.6).fixedSize(horizontal: false, vertical: true)
+                        Text("Фото задания, понятное решение и готовый лист в клетку.").font(.subheadline).foregroundStyle(.white.opacity(0.66))
+                        Label("Сервер настроен", systemImage: "network").font(.caption.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 8).background(accent.opacity(0.1), in: Capsule()).foregroundStyle(accent)
+                    }
+                    .padding(22).frame(maxWidth: .infinity, alignment: .leading)
+                    .background { RoundedRectangle(cornerRadius: 26).fill(LinearGradient(colors: [Color(red: 0.13, green: 0.22, blue: 0.19), Color(red: 0.07, green: 0.10, blue: 0.13)], startPoint: .topLeading, endPoint: .bottomTrailing)) }
+                    .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(accent.opacity(0.16), lineWidth: 1) }
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack { Text("Задание").font(.title2.bold()); Spacer(); Text("01").font(.caption.monospaced()).foregroundStyle(accent) }
+                        if photoLoading { ProgressView("Подготовка фото…").font(.caption) }
+                        if let photo {
+                            ZStack(alignment: .topTrailing) {
+                                Image(uiImage: photo).resizable().scaledToFit().frame(maxHeight: 230).frame(maxWidth: .infinity).clipShape(RoundedRectangle(cornerRadius: 16))
+                                Button { self.photo = nil; item = nil; photoLoading = false } label: { Image(systemName: "xmark.circle.fill").font(.title).padding(10).foregroundStyle(.white) }
+                            }
+                        }
+                        HStack(spacing: 10) {
+                            Button { if UIImagePickerController.isSourceTypeAvailable(.camera) { camera = true } else { error = "Камера недоступна." } } label: { captureTile("Камера", "camera.fill") }.buttonStyle(SoftPress())
+                            PhotosPicker(selection: $item, matching: .images) { captureTile("Галерея", "photo.on.rectangle") }.buttonStyle(SoftPress())
+                        }
+                        ZStack(alignment: .topLeading) {
+                            if question.isEmpty { Text("Напиши или вставь задание…").font(.subheadline).foregroundStyle(.secondary).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false) }
+                            TextEditor(text: $question).scrollContentBackground(.hidden).frame(minHeight: 96).focused($focused)
+                        }.padding(9).background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 16))
+                        HStack { Label("Предмет", systemImage: "book.closed").font(.subheadline); Spacer(); Picker("Предмет", selection: $subject) { ForEach(["Авто", "Математика", "Физика", "Химия", "Русский", "Биология", "История", "Английский", "Информатика", "Обществознание", "География"], id: \.self) { Text($0) } }.labelsHidden() }
+                    }.modifier(StudyPanel())
+                    VStack(alignment: .leading, spacing: 13) {
+                        HStack { Text("Формат решения").font(.title2.bold()); Spacer(); Text("02").font(.caption.monospaced()).foregroundStyle(accent) }
+                        HStack(spacing: 7) {
+                            ForEach(Mode.allCases) { choice in
+                                Button {
+                                    withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) { mode = choice }
+                                    UISelectionFeedbackGenerator().selectionChanged()
+                                } label: {
+                                    VStack(spacing: 7) {
+                                        Image(systemName: choice == .notebook ? "square.grid.3x3" : choice == .detail ? "text.alignleft" : "bolt.fill").font(.system(size: 18, weight: .medium))
+                                        Text(choice.rawValue).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                                    }.frame(maxWidth: .infinity).padding(.vertical, 13)
+                                        .foregroundStyle(mode == choice ? Color.black : Color.white)
+                                        .background(mode == choice ? accent : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 15))
+                                }.buttonStyle(SoftPress()).accessibilityAddTraits(mode == choice ? .isSelected : [])
+                            }
+                        }
+                        Toggle(isOn: $verify) { Label("Повторная проверка", systemImage: "checkmark.shield").font(.subheadline) }
+                        Divider()
+                        Toggle(isOn: $draw) { Label("Графики и чертежи", systemImage: "pencil.and.ruler").font(.subheadline) }
+                    }.modifier(StudyPanel())
+                    Button { start() } label: {
+                        HStack(spacing: 12) {
+                            if busy { ProgressView().tint(.black) } else { Image(systemName: "sparkles").font(.title3) }
+                            Text(busy ? "Решаю задание…" : "Решить задание").font(.headline)
+                            Spacer()
+                            Image(systemName: "arrow.right").font(.headline)
+                        }.padding(19).foregroundStyle(.black)
+                            .background(LinearGradient(colors: [accent, Color(red: 0.53, green: 0.87, blue: 0.36)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 20))
+                            .opacity(!busy && !photoLoading && (!question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || photo != nil) ? 1 : 0.65)
+                    }.buttonStyle(SoftPress()).disabled(busy || photoLoading || (question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photo == nil))
+                    if busy { Button("Отменить запрос") { requestTask?.cancel() }.font(.subheadline).frame(maxWidth: .infinity) }
+                    if let error { Label(error, systemImage: "exclamationmark.triangle").font(.subheadline).foregroundStyle(.orange).textSelection(.enabled).modifier(StudyPanel()) }
+                    if let result { SolutionView(result: result).transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 8))) }
+                    Text("ИИ может ошибаться. Проверяй условие и вычисления.").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                }.padding(18).padding(.bottom, 20)
+            }
+            .background(Color(red: 0.035, green: 0.048, blue: 0.065).ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively).toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $settings) { SettingsView(endpoint: $endpoint) }
             .sheet(isPresented: $camera) { CameraView { if let image = $0 { photo = image }; camera = false } }
             .sheet(isPresented: $showHistory) { NavigationStack { List { ForEach(history) { record in NavigationLink { ScrollView { SolutionView(result: record.result).padding() } } label: { VStack(alignment: .leading) { Text(record.question).lineLimit(2); Text(record.date.formatted()).font(.caption).foregroundStyle(.secondary) } } }.onDelete { history.remove(atOffsets: $0); saveHistory() } }.navigationTitle("История").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showHistory = false } } } } }
-            .onChange(of: item) { _, value in Task { if let data = try? await value?.loadTransferable(type: Data.self), let image = UIImage(data: data) { photo = image } else if value != nil { error = "Не удалось открыть фото." } } }
+            .task(id: item) {
+                guard let selected = item else { photoLoading = false; return }
+                photoLoading = true
+                defer { if !Task.isCancelled { photoLoading = false } }
+                do {
+                    guard let data = try await selected.loadTransferable(type: Data.self) else { throw APIError(message: "Не удалось открыть фото.") }
+                    let small = await Task.detached(priority: .userInitiated) { downsample(data) }.value
+                    try Task.checkCancellation()
+                    guard let small else { throw APIError(message: "Не удалось открыть фото.") }
+                    photo = small
+                } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            }
             .onAppear { if let data = UserDefaults.standard.data(forKey: "history"), let records = try? JSONDecoder().decode([Record].self, from: data) { history = records } }
         }
+    }
+    private func captureTile(_ label: String, _ symbol: String) -> some View {
+        HStack(spacing: 9) { Image(systemName: symbol).font(.system(size: 19)); Text(label).font(.subheadline.weight(.semibold)) }
+            .frame(maxWidth: .infinity).padding(.vertical, 17)
+            .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+            .foregroundStyle(accent)
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(accent.opacity(0.18), lineWidth: 1) }
     }
     private func saveHistory() { if let data = try? JSONEncoder().encode(Array(history.prefix(100))) { UserDefaults.standard.set(data, forKey: "history") } }
     private func start() {
         focused = false; error = nil; result = nil
-        if endpoint.isEmpty || Secret.read().isEmpty { settings = true; return }
-        let image = photo.flatMap(imageData)
-        if photo != nil && image == nil { error = "Фото слишком большое. Попробуй другое."; return }
+        let selectedPhoto = photo
+        let token = Secret.read()
+        let address = resolvedEndpoint(endpoint, token: token)
+        let chosenMode = mode.rawValue, chosenSubject = subject, chosenVerify = verify, chosenDraw = draw
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
         let drawingGuide = """
         Дополнительные требования к оформлению ответа:
-        Пиши по-русски, на уровне 10 класса. В режиме «В тетрадь» оформляй физику: Дано, Найти, СИ (если нужно), Решение, Ответ. Формулы и подстановки записывай отдельными строками; единицы измерения обязательны. Не дублируй итог в explanation: итог отдельно в answer. Не используй Markdown, LaTeX-команды или таблицы с вертикальными чертами: только обычный текст, Unicode (x², Δ, √, ≤, м/с²).
+        Пиши по-русски, на уровне 10 класса. В режиме «В тетрадь» оформляй физику: Дано, Найти, СИ (если нужно), Решение, Ответ. Формулы и подстановки записывай отдельными строками; единицы измерения обязательны. Не дублируй итог в explanation: итог отдельно в answer. Не используй Markdown или таблицы с вертикальными чертами: обычный текст и Unicode (x², Δ, √, ≤, м/с²). Исключение: каждую математическую дробь записывай как \\frac{числитель}{знаменатель}, включая выражения и числовые подстановки. Не используй вложенные фигурные скобки в дробях; для сложных дробей введи промежуточную переменную. Пример: a = \\frac{F − Fтр}{m} = \\frac{20 − 10}{5} = 2 м/с². Единицы м/с² оставляй обычным текстом.
         Если рисунок нужен и включён, обязательно заполни figure. Для задач на динамику изобрази тело, опору, наклон, нить и другие существенные детали по условию. Покажи ВСЕ реально действующие на выбранное тело силы отдельными векторами со стрелками и подписями: mg вниз вертикально, N перпендикулярно поверхности от неё, Fтр против относительного скольжения или его тенденции, T вдоль нити от тела, Fупр в направлении восстановления, F_A вверх в жидкости/газе, приложенная сила по условию. Показывай только силы, которые действительно есть; не добавляй фиктивные силы или силы, действующие на другое тело. Не называй скорость и ускорение силами; оси и a обозначай отдельно. На наклонной плоскости укажи α и оси, если нужны для проекций. Векторы должны начинаться у тела, подписи рядом с концами стрелок, не пересекаться. Оставляй поля 0,08...0,92 для подписей.
         Для графиков: оси x и y, начало O, единичные деления, подписи функций, характерные точки, корректные ветви и асимптоты пунктиром. Учитывай область определения. Не соединяй разные ветви через разрыв. Координаты figure нормированы в пределах 0...1, ось y изображения направлена вниз. Используй достаточное число точек для плавной кривой.
         """
         let enriched = (text.isEmpty ? "Реши задание на приложенной фотографии." : text) + "\n\n" + drawingGuide
-        let request = RequestBody(question: enriched, subject: subject, mode: mode.rawValue, verify: verify, draw: draw, image: image?.base64EncodedString())
         busy = true
-        Task { defer { busy = false }; do { let response = try await solve(endpoint: endpoint, token: Secret.read(), body: request); result = response; history.insert(Record(date: Date(), question: text.isEmpty ? "Задание с фото" : text, result: response), at: 0); saveHistory() } catch { self.error = error.localizedDescription } }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        requestTask = Task {
+            defer { busy = false; requestTask = nil }
+            do {
+                let image = await Task.detached(priority: .userInitiated) { selectedPhoto.flatMap(imageData) }.value
+                try Task.checkCancellation()
+                if selectedPhoto != nil && image == nil { throw APIError(message: "Не удалось подготовить фото.") }
+                let request = RequestBody(question: enriched, subject: chosenSubject, mode: chosenMode, verify: chosenVerify, draw: chosenDraw, image: image?.base64EncodedString())
+                let response = try await solve(endpoint: address, token: token, body: request)
+                try Task.checkCancellation()
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { result = response }
+                history.insert(Record(date: Date(), question: text.isEmpty ? "Задание с фото" : text, result: response), at: 0)
+                saveHistory()
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
     }
 }
 struct SettingsView: View {
@@ -139,7 +264,26 @@ struct SettingsView: View {
     @State private var address = ""
     @State private var token = ""
     @Environment(\.dismiss) private var dismiss
-    var body: some View { NavigationStack { Form { Section { TextField("https://…/api/solve", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled(); SecureField("Код доступа к серверу", text: $token).textInputAutocapitalization(.never) } header: { Text("Подключение ИИ") } footer: { Text("Адрес и код личного сервера. Ключ провайдера ИИ хранится только на сервере. Фотографии отправляются на сервер для обработки.") }; Section("Приложение") { NavigationLink { UpdateCenter() } label: { Label("Загрузить обновление", systemImage: "arrow.down.circle") } }; Section { Button("Сохранить") { endpoint = address.trimmingCharacters(in: .whitespacesAndNewlines); Secret.save(token.trimmingCharacters(in: .whitespacesAndNewlines)); dismiss() } } }.navigationTitle("Настройки").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }.onAppear { address = endpoint; token = Secret.read() } } }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Anger Ai 2.0 Global") {
+                    Label("Автоматическое подключение", systemImage: "network").foregroundStyle(accent)
+                    Text("Сервер уже настроен. Для решения заданий нужен интернет. Бесплатный ИИ имеет ограничения по запросам.").font(.footnote).foregroundStyle(.secondary)
+                    NavigationLink { UpdateCenter() } label: { Label("Загрузить обновление", systemImage: "arrow.down.circle") }
+                }
+                Section("Дополнительные настройки") {
+                    DisclosureGroup("Свой сервер") {
+                        TextField("HTTPS-адрес (необязательно)", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        SecureField("Код доступа (необязательно)", text: $token).textInputAutocapitalization(.never)
+                        Button("Сохранить свой сервер") { endpoint = address.trimmingCharacters(in: .whitespacesAndNewlines); Secret.save(token.trimmingCharacters(in: .whitespacesAndNewlines)); dismiss() }
+                    }
+                    Button("Использовать автоматический сервер") { endpoint = ""; address = ""; Secret.save(""); token = ""; dismiss() }
+                }
+                Section { Text("Фотографии и задания передаются на сервер ИИ для обработки. Не отправляй личные документы.").font(.footnote).foregroundStyle(.secondary) }
+            }.navigationTitle("Настройки").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }.onAppear { address = endpoint; token = Secret.read() }
+        }
+    }
 }
 struct SolutionView: View {
     let result: Solution
