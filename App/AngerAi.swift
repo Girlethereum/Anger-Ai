@@ -82,6 +82,15 @@ private func solve(endpoint: String, token: String, body: RequestBody) async thr
     req.httpBody = try JSONEncoder().encode(body)
     let (data, response) = try await URLSession.shared.data(for: req)
     guard let http = response as? HTTPURLResponse else { throw APIError(message: "Нет ответа сервера.") }
+    if let remaining = http.value(forHTTPHeaderField: "X-Anger-Remaining"), let n = Int(remaining), n >= 0 {
+        UserDefaults.standard.set("Осталось запросов ИИ: \(n)", forKey: "quotaMessage")
+    } else if http.value(forHTTPHeaderField: "X-Anger-Unlimited") == "true" {
+        UserDefaults.standard.set("Запросы ИИ: безлимит", forKey: "quotaMessage")
+    } else if http.statusCode == 429 {
+        UserDefaults.standard.set("Лимит временно исчерпан", forKey: "quotaMessage")
+    } else {
+        UserDefaults.standard.set("Лимит ИИ: сервер не сообщил остаток", forKey: "quotaMessage")
+    }
     guard (200...299).contains(http.statusCode) else {
         let error = try? JSONDecoder().decode([String:String].self, from: data)
         throw APIError(message: error?["error"] ?? "Ошибка сервера: " + String(http.statusCode))
@@ -116,6 +125,7 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var requestTask: Task<Void, Never>?
     @State private var photoLoading = false
+    @AppStorage("quotaMessage") private var quotaMessage = "Лимит ИИ: пока неизвестен"
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -138,6 +148,7 @@ struct HomeView: View {
                         Text("Учись проще.\nРешай увереннее.").font(.system(size: 35, weight: .heavy, design: .rounded)).tracking(-1.6).fixedSize(horizontal: false, vertical: true)
                         Text("Фото задания, понятное решение и готовый лист в клетку.").font(.subheadline).foregroundStyle(.white.opacity(0.66))
                         Label("Сервер настроен", systemImage: "network").font(.caption.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 8).background(accent.opacity(0.1), in: Capsule()).foregroundStyle(accent)
+                        Label(quotaMessage, systemImage: "gauge.with.dots.needle.33percent").font(.caption).foregroundStyle(.secondary)
                     }
                     .padding(22).frame(maxWidth: .infinity, alignment: .leading)
                     .background { RoundedRectangle(cornerRadius: 26).fill(LinearGradient(colors: [Color(red: 0.13, green: 0.22, blue: 0.19), Color(red: 0.07, green: 0.10, blue: 0.13)], startPoint: .topLeading, endPoint: .bottomTrailing)) }
@@ -289,13 +300,13 @@ struct SolutionView: View {
     let result: Solution
     var body: some View { VStack(alignment: .leading, spacing: 15) {
         Text("03 / РЕШЕНИЕ").font(.caption.bold()).foregroundStyle(accent)
-        if !result.explanation.isEmpty { Text(result.explanation).textSelection(.enabled) }
+        if !result.explanation.isEmpty { Text(SchoolMath.plain(result.explanation)).textSelection(.enabled) }
         if let figure = result.figure { FigureView(figure: figure) }
         Text("ОТВЕТ").font(.caption.bold()).foregroundStyle(accent)
-        Text(result.answer).font(.title3.bold()).textSelection(.enabled)
-        if !result.check.isEmpty { Label("Проверка", systemImage: "checkmark.shield").font(.caption.bold()).foregroundStyle(accent); Text(result.check).font(.subheadline).textSelection(.enabled) }
+        Text(SchoolMath.plain(result.answer)).font(.title3.bold()).textSelection(.enabled)
+        if !result.check.isEmpty { Label("Проверка", systemImage: "checkmark.shield").font(.caption.bold()).foregroundStyle(accent); Text(SchoolMath.plain(result.check)).font(.subheadline).textSelection(.enabled) }
         NotebookPreview(result: result)
-        Button { UIPasteboard.general.string = [result.explanation, "Ответ: " + result.answer, result.check].filter { !$0.isEmpty }.joined(separator: "\n\n") } label: { Label("Копировать решение", systemImage: "doc.on.doc") }.buttonStyle(.bordered)
+        Button { UIPasteboard.general.string = SchoolMath.plain([result.explanation, "Ответ: " + result.answer, result.check].filter { !$0.isEmpty }.joined(separator: "\n\n")) } label: { Label("Копировать решение", systemImage: "doc.on.doc") }.buttonStyle(.bordered)
     }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(panel, in: RoundedRectangle(cornerRadius: 20)) }
 }
 struct FigureView: View {
@@ -334,11 +345,88 @@ struct CameraView: UIViewControllerRepresentable {
 
 
 // MARK: - Local notebook export (no image generation API or extra inference)
+
+private enum SchoolMath {
+    static let pattern = try! NSRegularExpression(pattern: #"\\(?:dfrac|tfrac|frac)\s*\{([^{}\n]+)\}\s*\{([^{}\n]+)\}|(?<![\p{L}\d.,/])(\d+(?:[.,]\d+)?)\s*/\s*(\d+(?:[.,]\d+)?)(?![\p{L}\d.,/])"#)
+    struct Part {
+        let text: String
+        var denominator: String? = nil
+        var source: String { denominator.map { "\\frac{\(text)}{\($0)}" } ?? text }
+        var plain: String { denominator.map { "(\(text))/(\($0))" } ?? text }
+        func width(_ font: UIFont) -> CGFloat {
+            guard let d = denominator else { return (text as NSString).size(withAttributes: [.font: font]).width }
+            let f = UIFont.systemFont(ofSize: font.pointSize*0.82)
+            return max((text as NSString).size(withAttributes: [.font: f]).width, (d as NSString).size(withAttributes: [.font: f]).width)+18
+        }
+    }
+    static func parts(_ value: String) -> [Part] {
+        let ns = value as NSString
+        var out: [Part] = []; var cursor = 0
+        for match in pattern.matches(in: value, range: NSRange(location: 0, length: ns.length)) {
+            if match.range.location > cursor { out.append(Part(text: ns.substring(with: NSRange(location: cursor, length: match.range.location-cursor)))) }
+            let a = match.range(at: 1).location != NSNotFound ? 1 : 3
+            out.append(Part(text: ns.substring(with: match.range(at: a)), denominator: ns.substring(with: match.range(at: a+1))))
+            cursor = NSMaxRange(match.range)
+        }
+        if cursor < ns.length { out.append(Part(text: ns.substring(from: cursor))) }
+        return out
+    }
+    static func plain(_ value: String) -> String { parts(value).map(\.plain).joined() }
+    static func stacked(_ value: String) -> Bool { parts(value).contains { $0.denominator != nil } }
+    static func wrap(_ value: String, width: CGFloat, font: UIFont) -> [String] {
+        var tokens: [Part] = []
+        for p in parts(value) {
+            if p.denominator != nil { tokens.append(p); continue }
+            var word = ""
+            for c in p.text {
+                if c.isWhitespace { if !word.isEmpty { tokens.append(Part(text: word)); word = "" }; tokens.append(Part(text: " ")) }
+                else { word.append(c) }
+            }
+            if !word.isEmpty { tokens.append(Part(text: word)) }
+        }
+        var out: [String] = []; var row = ""; var used: CGFloat = 0
+        func flush() { if !row.trimmingCharacters(in: .whitespaces).isEmpty { out.append(row.trimmingCharacters(in: .whitespaces)) }; row = ""; used = 0 }
+        for p in tokens {
+            let w = p.width(font)
+            if used+w > width && !row.isEmpty { flush() }
+            if p.denominator == nil && w > width {
+                for c in p.text { let t = Part(text: String(c)); let cw = t.width(font); if used+cw > width { flush() }; row += t.text; used += cw }
+            } else if !(row.isEmpty && p.text == " ") { row += p.source; used += w }
+        }
+        flush()
+        return out.isEmpty ? [""] : out
+    }
+    static func draw(_ line: String, at point: CGPoint, font: UIFont, color: UIColor, context cg: CGContext, maxWidth: CGFloat) {
+        let ps = parts(line)
+        let total = ps.reduce(CGFloat(0)) { $0 + $1.width(font) }
+        let scale = min(1, maxWidth/max(1,total))
+        let stacked = ps.contains { $0.denominator != nil }
+        cg.saveGState(); cg.translateBy(x: point.x, y: point.y); cg.scaleBy(x: scale, y: scale)
+        var x: CGFloat = 0
+        for p in ps {
+            let w = p.width(font)
+            if let d = p.denominator {
+                let f = UIFont.systemFont(ofSize: font.pointSize*0.82)
+                let attr: [NSAttributedString.Key:Any] = [.font: f, .foregroundColor: color]
+                let nw = (p.text as NSString).size(withAttributes: attr).width
+                let dw = (d as NSString).size(withAttributes: attr).width
+                (p.text as NSString).draw(at: CGPoint(x: x+(w-nw)/2, y: 1), withAttributes: attr)
+                cg.setStrokeColor(color.cgColor); cg.setLineWidth(2); cg.move(to: CGPoint(x: x+3, y: 38)); cg.addLine(to: CGPoint(x: x+w-3, y: 38)); cg.strokePath()
+                (d as NSString).draw(at: CGPoint(x: x+(w-dw)/2, y: 43), withAttributes: attr)
+            } else {
+                (p.text as NSString).draw(at: CGPoint(x: x, y: stacked ? 21 : 0), withAttributes: [.font: font, .foregroundColor: color])
+            }
+            x += w
+        }
+        cg.restoreGState()
+    }
+}
+
 private enum NotebookElement {
     case line(String)
     case figure(Figure)
     var height: CGFloat {
-        switch self { case .line: return 50; case .figure: return 690 }
+        switch self { case .line(let t): return SchoolMath.stacked(t) ? 100 : 50; case .figure: return 690 }
     }
 }
 private enum NotebookRenderer {
@@ -356,21 +444,7 @@ private enum NotebookRenderer {
         let maxWidth = pageWidth - left - right - 8
         var rows: [NotebookElement] = []
         for raw in cleaned.components(separatedBy: "\n") {
-            if raw.isEmpty { rows.append(.line("")); continue }
-            var line = ""
-            func fits(_ x: String) -> Bool { (x as NSString).size(withAttributes: [.font: bold]).width <= maxWidth }
-            for word in raw.split(separator: " ", omittingEmptySubsequences: true) {
-                let w = String(word)
-                let candidate = line.isEmpty ? w : line + " " + w
-                if fits(candidate) { line = candidate; continue }
-                if !line.isEmpty { rows.append(.line(line)); line = "" }
-                if fits(w) { line = w; continue }
-                for ch in w {
-                    let part = line + String(ch)
-                    if !fits(part) && !line.isEmpty { rows.append(.line(line)); line = String(ch) } else { line = part }
-                }
-            }
-            if !line.isEmpty { rows.append(.line(line)) }
+            rows += SchoolMath.wrap(raw, width: maxWidth, font: bold).map { .line($0) }
         }
         return rows
     }
@@ -387,6 +461,7 @@ private enum NotebookRenderer {
         elements.append(.line(""))
         let answer = result.answer.trimmingCharacters(in: .whitespacesAndNewlines)
         elements += lines(answer.lowercased().hasPrefix("ответ:") ? answer : "Ответ: " + answer)
+        elements = Array(elements.prefix(500))
         var pages: [[NotebookElement]] = [[]]
         var cursor = top
         for element in elements {
@@ -419,7 +494,7 @@ private enum NotebookRenderer {
                     case let .line(t):
                         let lower = t.lowercased()
                         let heading = ["дано", "найти", "си:", "решение", "ответ"].contains { lower.hasPrefix($0) }
-                        write(t, at: CGPoint(x: left, y: y), font: heading ? bold : font, color: ink)
+                        SchoolMath.draw(t, at: CGPoint(x: left, y: y), font: heading ? bold : font, color: ink, context: cg, maxWidth: pageWidth-left-right)
                     case let .figure(f):
                         drawFigure(f, at: y, context: cg)
                     }
@@ -491,7 +566,13 @@ struct NotebookPreview: View {
                 ProgressView("Создаю страницы…")
             }
         }
-        .onAppear { if images.isEmpty { images = NotebookRenderer.render(result) } }
+        .task {
+            if images.isEmpty {
+                let value = result
+                let pages = await Task.detached(priority: .userInitiated) { NotebookRenderer.render(value) }.value
+                if !Task.isCancelled { images = pages }
+            }
+        }
         .sheet(isPresented: $sharing) { NotebookShare(items: images.map { $0 as Any }) }
         .fullScreenCover(isPresented: $expanded) {
             NavigationStack {
