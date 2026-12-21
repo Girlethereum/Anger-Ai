@@ -1,6 +1,7 @@
 import SwiftUI
 import UserNotifications
 import UIKit
+import SafariServices
 
 private let mint = Color(red: 0.72, green: 0.98, blue: 0.60)
 private let surface = Color(red: 0.095, green: 0.125, blue: 0.15)
@@ -45,6 +46,38 @@ private func weightedAverage(_ items:[Mark])->Double? {
     guard w>0 else{return nil}
     return Double(items.reduce(0){$0+$1.value*$1.weight})/Double(w)
 }
+
+private let gradeTargets = [26,36,46]
+private func neededMarks(_ items:[Mark],targetTenths:Int,value:Int,weight:Int)->Int? {
+    guard !items.isEmpty, (1...5).contains(value), weight>0 else{return nil}
+    let totalWeight=items.reduce(0){$0+$1.weight}
+    let total=items.reduce(0){$0+$1.value*$1.weight}
+    guard totalWeight>0 else{return nil}
+    let deficit=targetTenths*totalWeight-10*total
+    if deficit<=0{return 0}
+    let contribution=(10*value-targetTenths)*weight
+    guard contribution>0 else{return nil}
+    return (deficit+contribution-1)/contribution
+}
+private func targetLabel(_ n:Int)->String { "\(n/10),\(n%10)" }
+private func countLabel(_ n:Int?)->String {
+    guard let n else{return "—"}
+    return n==0 ? "0" : "\(n)"
+}
+private func parseMarks(_ text:String)->[(Int,Int)]? {
+    let chunks=text.split(whereSeparator:{ $0.isWhitespace || $0=="," || $0==";" })
+    guard !chunks.isEmpty, chunks.count<=500 else{return nil}
+    var result:[(Int,Int)]=[]
+    for chunk in chunks {
+        let pieces=chunk.replacingOccurrences(of:"×",with:"*").replacingOccurrences(of:"х",with:"*").replacingOccurrences(of:"x",with:"*").split(separator:"*",omittingEmptySubsequences:false)
+        guard pieces.count==1 || pieces.count==2,let v=Int(pieces[0]),(1...5).contains(v) else{return nil}
+        let w=pieces.count==2 ? Int(pieces[1]) : 1
+        guard let w,(1...10).contains(w) else{return nil}
+        result.append((v,w))
+    }
+    return result
+}
+
 private let defaultSubjects = ["Алгебра","Английский язык","Биология","Вероятность и статистика","География","Геометрия","История","Информатика","Литература","Обществознание","Русский язык","Физика","Химия","Экономика","ОБЗР","Основы предпринимательства","Физическая культура","Индивидуальный проект"]
 private func initialSchedule() -> [Lesson] {
     let periods = [(520,560),(580,620),(635,675),(685,725),(735,775),(795,835),(850,890),(900,940)]
@@ -270,11 +303,109 @@ struct LessonEditor:View {
         }
     }
 }
+
+struct GoalTable:View {
+    let items:[Mark]
+    var weight:Int=1
+    var body:some View {
+        VStack(alignment:.leading,spacing:13){
+            Text("До желаемого балла").font(.headline)
+            if items.isEmpty {Text("Добавь оценки за текущий период.").font(.caption).foregroundStyle(.secondary)}
+            else {
+                HStack{
+                    Text("Цель").frame(maxWidth:.infinity,alignment:.leading)
+                    ForEach(3...5,id:\.self){v in Text("\(v)").foregroundStyle(gradeColor(v)).frame(maxWidth:.infinity)}
+                }.font(.caption.bold())
+                ForEach(gradeTargets,id:\.self){target in
+                    HStack{
+                        Text(targetLabel(target)).font(.headline.monospacedDigit()).frame(maxWidth:.infinity,alignment:.leading)
+                        ForEach(3...5,id:\.self){v in
+                            Text(countLabel(neededMarks(items,targetTenths:target,value:v,weight:weight))).font(.headline.monospacedDigit()).frame(maxWidth:.infinity)
+                        }
+                    }
+                    Divider()
+                }
+                Text("Количество новых одинаковых оценок · вес \(weight). 0 — цель достигнута, — цель недостижима этой оценкой.").font(.caption).foregroundStyle(.secondary)
+                Text("Расчёт математический, без округления порога. Итоговую отметку определяет школа.").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+struct BulkMarks:View {
+    @EnvironmentObject var store:SchoolStore
+    @Environment(\.dismiss) var dismiss
+    var initialSubject:String
+    @State private var subject=""
+    @State private var input=""
+    @State private var replace=false
+    @State private var confirm=false
+    @State private var date=Date()
+    var parsed:[(Int,Int)]?{parseMarks(input)}
+    private func commit(){
+        guard let parsed else{return}
+        if replace{store.marks.removeAll{$0.subject==subject}}
+        store.marks.append(contentsOf:parsed.map{Mark(subject:subject,value:$0.0,weight:$0.1,date:date,note:"Введено списком")})
+        dismiss()
+    }
+    var body:some View{
+        NavigationStack{
+            Form{
+                Section("Предмет"){Picker("Предмет",selection:$subject){ForEach(store.subjects,id:\.self){Text($0).tag($0)}}}
+                Section("Оценки из МЭШ"){
+                    TextField("5 4 3 2 5*2",text:$input,axis:.vertical).lineLimit(4...9)
+                    Text("Через пробел или запятую. 5*2 означает пятёрку с весом 2. Без веса используется 1.").font(.caption).foregroundStyle(.secondary)
+                    DatePicker("Дата для записей",selection:$date,displayedComponents:.date)
+                    if let parsed {
+                        LabeledContent("Оценок",value:String(parsed.count))
+                        LabeledContent("Средний балл списка",value:decimal(Double(parsed.reduce(0){$0+$1.0*$1.1})/Double(parsed.reduce(0){$0+$1.1})))
+                    }else if !input.isEmpty{Text("Проверь формат: оценки 1–5, вес 1–10.").foregroundStyle(.orange)}
+                }
+                Section{Toggle("Заменить оценки этого предмета",isOn:$replace);Text("Вводи оценки только нужного учебного периода. При добавлении повторно возможны дубликаты.").font(.caption).foregroundStyle(.secondary)}
+            }.navigationTitle("Быстрый ввод").toolbar{
+                ToolbarItem(placement:.cancellationAction){Button("Отмена"){dismiss()}}
+                ToolbarItem(placement:.confirmationAction){Button("Сохранить"){if replace{confirm=true}else{commit()}}.disabled(parsed==nil || subject.isEmpty)}
+            }.confirmationDialog("Заменить все локальные оценки предмета?",isPresented:$confirm,titleVisibility:.visible){Button("Заменить",role:.destructive){commit()};Button("Отмена",role:.cancel){}}
+            .onAppear{subject=initialSubject=="Все предметы" ? store.subjects.first ?? "Алгебра" : initialSubject}
+        }
+    }
+}
+struct MeshPortal:View {
+    @State private var show=false
+    var body:some View{
+        Shell{
+            Header(title:"Дневник МЭШ",subtitle:"Официальный личный кабинет")
+            VStack(alignment:.leading,spacing:15){
+                Label("Вход через mos.ru",systemImage:"person.badge.key").font(.title2.bold()).foregroundStyle(mint)
+                Text("Открывай оценки, домашние задания и расписание в официальном дневнике. Авторизация происходит на сайте МЭШ, не в Anger School.")
+                Button{show=true} label: {Label("Открыть МЭШ",systemImage:"arrow.up.right.square").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).tint(mint).foregroundStyle(.black)
+                Link("Открыть в Safari",destination:URL(string:"https://school.mos.ru")!)
+                Text("Anger School не получает твой пароль, токены или содержимое аккаунта. Для локального прогноза перенеси оценки через быстрый ввод. Автоматическая синхронизация пока не подключена.").font(.footnote).foregroundStyle(.secondary)
+            }.modifier(Panel())
+            VStack(alignment:.leading,spacing:9){
+                Text("Что можно посмотреть").font(.headline)
+                Label("Оценки и их вес",systemImage:"chart.bar")
+                Label("Домашние задания и вложения",systemImage:"checklist")
+                Label("Актуальное расписание",systemImage:"calendar")
+            }.modifier(Panel())
+        }.navigationTitle("МЭШ").navigationBarTitleDisplayMode(.inline).toolbar(.visible,for:.navigationBar)
+            .sheet(isPresented:$show){MeshSafari().ignoresSafeArea()}
+    }
+}
+struct MeshSafari:UIViewControllerRepresentable{
+    func makeUIViewController(context:Context)->SFSafariViewController{
+        let c=SFSafariViewController(url:URL(string:"https://school.mos.ru")!)
+        c.dismissButtonStyle = .close
+        return c
+    }
+    func updateUIViewController(_ controller:SFSafariViewController,context:Context){}
+}
+
 struct GradesView:View {
     @EnvironmentObject var store:SchoolStore
     @State private var filter="Все предметы"
     @State private var editing:Mark?
     @State private var forecast=false
+    @State private var bulk=false
     var selected:[Mark]{store.marks.filter{filter=="Все предметы" || $0.subject==filter}.sorted{$0.date>$1.date}}
     var body:some View{
         NavigationStack{
@@ -298,6 +429,9 @@ struct GradesView:View {
                     Button{editing=Mark(subject:filter=="Все предметы" ? store.subjects.first ?? "Алгебра" : filter,value:5,weight:1)} label: {Label("Добавить",systemImage:"plus").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).tint(mint).foregroundStyle(.black)
                     Button{forecast=true} label: {Label("Прогноз",systemImage:"function").frame(maxWidth:.infinity)}.buttonStyle(.bordered)
                 }
+                Button{bulk=true} label: {Label("Ввести оценки списком",systemImage:"square.and.pencil").frame(maxWidth:.infinity)}.buttonStyle(.bordered)
+                if filter != "Все предметы" {GoalTable(items:selected).modifier(Panel())}
+                NavigationLink{MeshPortal()} label: {Label("Оценки в МЭШ",systemImage:"arrow.up.right.square").frame(maxWidth:.infinity,alignment:.leading).modifier(Panel())}.buttonStyle(.plain)
                 if selected.isEmpty{ContentUnavailableView("Оценок пока нет",systemImage:"chart.bar",description:Text("Добавь оценки из дневника.")).padding(.vertical,18)}
                 else{
                     VStack(alignment:.leading,spacing:14){
@@ -321,7 +455,7 @@ struct GradesView:View {
                         }
                     }.modifier(Panel())
                 }
-            }.toolbar(.hidden,for:.navigationBar).sheet(item:$editing){MarkEditor(mark:$0)}.sheet(isPresented:$forecast){ForecastView(initialSubject:filter)}
+            }.toolbar(.hidden,for:.navigationBar).sheet(item:$editing){MarkEditor(mark:$0)}.sheet(isPresented:$forecast){ForecastView(initialSubject:filter)}.sheet(isPresented:$bulk){BulkMarks(initialSubject:filter)}
         }
     }
 }
@@ -352,16 +486,11 @@ struct ForecastView:View{
     @State private var subject="Все предметы"
     @State private var future=[5,4]
     @State private var weight=1
-    @State private var target=4.5
+    @State private var target=46
     private var existing:[Mark]{store.marks.filter{subject=="Все предметы" || $0.subject==subject}}
     private var sum:Int{existing.reduce(0){$0+$1.value*$1.weight}}
     private var weights:Int{existing.reduce(0){$0+$1.weight}}
     private var projected:Double{Double(sum+future.reduce(0,+)*weight)/Double(max(1,weights+future.count*weight))}
-    private var needed:Int?{
-        if weights>0 && Double(sum)/Double(weights)>=target{return 0}
-        for n in 1...1000{if Double(sum+n*5*weight)/Double(weights+n*weight)>=target{return n}}
-        return nil
-    }
     var body:some View{
         NavigationStack{
             Form{
@@ -377,9 +506,8 @@ struct ForecastView:View{
                     HStack{Text("После оценок");Spacer();Text(decimal(projected)).font(.title.bold()).foregroundStyle(mint)}
                     Text("Прогноз не изменяет реальные оценки. Итоговую оценку определяет школа.").font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Цель"){
-                    Picker("Целевой средний балл",selection:$target){Text("3,00").tag(3.0);Text("3,50").tag(3.5);Text("4,00").tag(4.0);Text("4,50").tag(4.5);Text("5,00").tag(5.0)}
-                    if let needed{Text(needed==0 ? "Цель уже достигнута" : "Пятёрок до цели: \(needed)")}else{Text("Цель недостижима при этих оценках или требует более 1000 пятёрок.")}
+                Section("Цели среднего балла"){
+                    GoalTable(items:existing,weight:weight)
                 }
             }.navigationTitle("Калькулятор").toolbar{ToolbarItem(placement:.cancellationAction){Button("Закрыть"){dismiss()}}}.onAppear{subject=initialSubject}
         }
@@ -402,6 +530,7 @@ struct HomeworkView:View{
         NavigationStack{
             Shell{
                 Header(title:"Домашние задания",subtitle:"Все задания в одном месте")
+                NavigationLink{MeshPortal()} label: {Label("Домашние задания в МЭШ",systemImage:"arrow.up.right.square").frame(maxWidth:.infinity,alignment:.leading).modifier(Panel())}.buttonStyle(.plain)
                 Picker("Список",selection:$completed){Text("Активные").tag(false);Text("Готовые").tag(true)}.pickerStyle(.segmented)
                 Button{editing=Homework(subject:store.subjects.first ?? "Алгебра",text:"",due:Date().addingTimeInterval(86400))} label: {Label("Новое задание",systemImage:"plus.circle.fill").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).tint(mint).foregroundStyle(.black)
                 let items=store.homework.filter{$0.done==completed}.sorted{$0.due<$1.due}
@@ -448,12 +577,13 @@ struct SettingsView:View{
     var body:some View{
         NavigationStack{
             Shell{
-                Header(title:"Anger School",subtitle:"Версия 1.0 · личный школьный помощник")
+                Header(title:"Anger School",subtitle:"Версия 1.1 · личный школьный помощник")
                 VStack(alignment:.leading,spacing:12){
                     Label("Работает без интернета",systemImage:"wifi.slash").font(.headline).foregroundStyle(mint)
                     Text("Оценки, расписание и задания хранятся на устройстве. Сервер, аккаунт и ИИ не нужны.").font(.subheadline).foregroundStyle(.secondary)
                     Text("Время уроков берётся из часового пояса iPhone. Средний балл рассчитывается с учётом веса оценок.").font(.caption).foregroundStyle(.secondary)
                 }.modifier(Panel())
+                NavigationLink{MeshPortal()} label: {Label("МЭШ · официальный дневник",systemImage:"person.crop.circle.badge.checkmark").frame(maxWidth:.infinity,alignment:.leading).modifier(Panel())}.buttonStyle(.plain)
                 NavigationLink{FocusView()} label: {Label("Таймер концентрации",systemImage:"timer").frame(maxWidth:.infinity,alignment:.leading).modifier(Panel())}.buttonStyle(.plain)
                 NavigationLink{SchoolUpdates()} label: {Label("Загрузить обновление",systemImage:"arrow.down.circle").frame(maxWidth:.infinity,alignment:.leading).modifier(Panel())}.buttonStyle(.plain)
                 VStack(alignment:.leading,spacing:12){
@@ -504,7 +634,7 @@ struct SchoolUpdates:View{
     private var current:Int{Int(Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "0") ?? 0}
     var body:some View{
         Form{
-            Section("Текущая версия"){LabeledContent("Anger School",value:"1.0");LabeledContent("Сборка",value:String(current))}
+            Section("Текущая версия"){LabeledContent("Anger School",value:Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.1");LabeledContent("Сборка",value:String(current))}
             Section("Обновления"){
                 Text(status)
                 if busy{ProgressView()}
