@@ -53,5 +53,5 @@ jobs:
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$tag" out/Anger-School.ipa --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$tag" out/Anger-School.ipa --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Anger School 1.0 (build $GITHUB_RUN_NUMBER)" --notes "Offline school planner. Weekly lessons, grade calculator, homework reminders, focus timer. Unsigned IPA for ESign." --latest=false
+            gh release create "$tag" out/Anger-School.ipa --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Anger School 1.1 (build $GITHUB_RUN_NUMBER)" --notes "School planner with official MESH website access, exact grade goals and bulk entry. Unsigned IPA for ESign." --latest=false
           fi
